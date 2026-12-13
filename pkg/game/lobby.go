@@ -245,6 +245,10 @@ func (l *Lobby) submitResultLocked(id string, loc logic.Coords) error {
 	if !l.active {
 		return errors.New("TIMES_UP")
 	}
+	// Reconnecting or using an older client cannot open guessing early.
+	if time.Since(l.startTime) < roundLeadIn {
+		return errors.New("GAME_NOT_ACTIVE")
+	}
 	p := l.players[id]
 	if p == nil || !p.Connected {
 		return errors.New("PLAYER_NOT_IN_LOBBY")
@@ -287,7 +291,7 @@ func (l *Lobby) countryGuessLocked(id string, loc logic.Coords) error {
 	}
 	p := l.players[id]
 	p.Lives--
-	timeUsed := int(time.Since(l.startTime).Microseconds() - 3*1000000)
+	timeUsed := int(max(0, time.Since(l.startTime)-roundLeadIn).Microseconds())
 	score := min(5000, int(float64(l.conf.RoundTime*1000000-timeUsed)/float64((l.conf.RoundTime-4)*1000000)*5000))
 	if cc == l.currentCC {
 		cc = "XX"

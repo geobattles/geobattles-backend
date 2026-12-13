@@ -12,6 +12,10 @@ import (
 	"github.com/google/uuid"
 )
 
+// The flight precedes the configured playing time. The same deadline drives
+// the start event, recovery snapshots and finalization.
+const roundLeadIn = 5 * time.Second
+
 type roundStart struct {
 	generation uint64
 	round      int
@@ -112,7 +116,7 @@ func (l *Lobby) completeStart(work *roundStart) {
 			}
 			l.roundGen = work.generation
 			l.setupRoundLocked(loc, cc)
-			l.deadline = time.Now().Add(time.Duration(l.conf.RoundTime+3) * time.Second)
+			l.deadline = l.startTime.Add(roundLeadIn + time.Duration(l.conf.RoundTime)*time.Second)
 			generation := l.roundGen
 			l.roundTimer = time.AfterFunc(time.Until(l.deadline), func() { l.roundExpired(generation) })
 			l.broadcastLocked(&e, models.ResponseBase{Status: "OK", Type: "START_ROUND", Payload: models.ResponsePayload{

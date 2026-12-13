@@ -31,7 +31,7 @@ var requestErrorMessages = map[string]string{
 	"GAME_IN_PROGRESS":                   "Wait for the current game to finish before changing settings.",
 	"ALREADY_ACTIVE":                     "A round is already active. Resume the current round.",
 	"ROUND_STARTING":                     "Location selection is already in progress. Wait for its result.",
-	"GAME_NOT_ACTIVE":                    "Wait for the administrator to start a round.",
+	"GAME_NOT_ACTIVE":                    "Wait for the round to start before guessing.",
 	"TIMES_UP":                           "The round has ended. Wait for the next round.",
 	"NO_MORE_ATTEMPTS":                   "You have no guesses left in this round.",
 	"ALREADY_FINISHED":                   "You have already finished this round.",
