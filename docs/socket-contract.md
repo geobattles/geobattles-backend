@@ -44,9 +44,11 @@ runtime captures. Country Battle is not completed.
   start commit. It uses the same `remainingLocked()` calculation as
   `LobbySnapshot.timeRemaining` and `REJOIN_ROUND.payload.timeRemaining`, not a
   fresh duration reconstructed from settings. Sub-millisecond fractions truncate.
-- The existing deadline remains configured `roundTime` plus three seconds. The
-  server's one-shot timer, deadline checks on guesses and once-only round
-  finalization are unchanged; no tick broadcasts or new commands are added.
+- The deadline includes a five-second lead-in plus the configured `roundTime`.
+  While `timeRemaining` exceeds the configured playing time, clients should
+  show the remaining countdown, including on rejoin. The server rejects
+  `submit_location` during the lead-in with `GAME_NOT_ACTIVE` without consuming
+  an attempt. The one-shot expiry timer and once-only finalization are unchanged.
 - Zero is explicitly serialized, including on START_ROUND; it means no time
   remains, not permission to restart a client countdown. The shared response
   payload also emits `timeRemaining: 0` on other message types where it is unused.
