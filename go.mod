@@ -11,7 +11,7 @@ require (
 	gorm.io/gorm v1.25.12
 )
 
-require golang.org/x/net v0.54.0 // indirect
+require golang.org/x/net v0.55.0 // indirect
 
 require (
 	github.com/golang-jwt/jwt/v5 v5.2.2
