@@ -19,6 +19,7 @@ type RequestErrorPayload struct {
 }
 
 type ResponsePayload struct {
+	Reaction        string          `json:"reaction,omitempty"`
 	GameID          string          `json:"gameId,omitempty"`
 	EndedEarly      bool            `json:"endedEarly,omitempty"`
 	Lobby           interface{}     `json:"lobby,omitempty"`

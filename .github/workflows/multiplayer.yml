@@ -15,8 +15,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: geobattles/geobattles-frontend
-          # This client honors the five-second lead-in before submitting guesses.
-          ref: 5b41b3eff8f5b89862920354f3c3e0340e854d3a
+          # This client verifies the public lobby previews and reserved seat count.
+          ref: 74cc35b44291af4169f20fb6f15b7491217f77f0
           path: geo-frontend
           persist-credentials: false
       - uses: ./geo-frontend/.github/actions/check-match

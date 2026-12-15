@@ -133,12 +133,11 @@ the database-generated game ID or a durable restart/retry guarantee.
 
 JOINED_LOBBY / UPDATED_LOBBY / LEFT_LOBBY carry it in their nested lobby. The
 payload-less ROUND_FINISHED remains payload-less. Frontends should allow absent
-fields when talking to an older server. Use gameId to deduplicate a local match
-journal, not a round number or mutable lobby title. For recovery of a completed
+fields when talking to an older server. Use gameId to identify a match. For recovery of a completed
 game, use the snapshot's complete results/endResults/revealedAnswers/totalResults
 and the same gameId.
 
-## Authoritative journal archive
+## Authoritative result archive
 
 These are additional fields on the base shapes in `lobby-lifecycle.md`, not
 runtime captures. Round keys are 1-based decimal-string JSON object keys;
@@ -148,7 +147,7 @@ serialize, including zero).
 ```ts
 // Member LobbySnapshot, nested in JOINED_LOBBY / REJOIN_ROUND and other member
 // lobby snapshots. No new top-level field is required on REJOIN_ROUND.
-type MemberJournalArchive = {
+type MemberResultArchive = {
   revealedAnswers?: Record<number, Coords>
   // Already present on LobbySnapshot:
   endResults: Record<number, Record<string, Result>>
@@ -156,7 +155,7 @@ type MemberJournalArchive = {
 
 // Additive GAME_END.payload fields; existing results/totalResults/gameId/
 // round/phase remain unchanged.
-type FinalJournalArchive = {
+type FinalResultArchive = {
   revealedAnswers?: Record<number, Coords>
   endResults?: Record<number, Record<string, Result>>
 }
@@ -183,11 +182,9 @@ type FinalJournalArchive = {
   gameId. Successful replay uses the existing results/locations reset; round 1
   starts without the prior archive. No extra reset or business logic is added.
 - HTTP GET `/lobby` and POST `/lobby` **omit both** `location` and
-  `revealedAnswers` in every phase. Public discovery is not a journal source.
-- Older servers may omit the new fields. Only persist a completed journal when
-  authoritative answers and scored round results cover every completed round;
-  do not synthesize them from raw guesses or aggregate totals. Deduplicate by
-  gameId and continue to scope persisted records to the authenticated player.
+  `revealedAnswers` in every phase.
+- Older servers may omit the new fields. Use only authoritative answers and scored round results.
+  Never synthesize missing answers from guesses or totals.
 
 The archive remains in-memory and follows the existing membership/grace/lobby
 lifetime; it does not provide process-restart recovery or durable history.
@@ -242,7 +239,7 @@ lifetime; it does not provide process-restart recovery or durable history.
 
 HTTP discovery/creation omit both the answer `location` and `revealedAnswers`;
 authenticated member recovery retains the current/last answer as before and
-adds finalized answers for the journal. [Powerup state](powerups.md) recovers
+adds finalized answers for round review. [Powerup state](powerups.md) recovers
 inventory, queued/active effects, done/start status and settlement outcomes;
 Duel ties/neither-valid guesses draw. The one bounded best-effort completed-game
 database write remains unchanged. Final guess ordering
