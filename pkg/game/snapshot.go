@@ -10,6 +10,7 @@ import (
 // DTOs contain only detached values. Never put *Lobby, live players, config,
 // result maps, polygon byte slices or slice backing arrays into a payload.
 type LobbySnapshot struct {
+	Music            bool                        `json:"music"`
 	ID               string                      `json:"ID"`
 	GameID           string                      `json:"gameId,omitempty"`
 	Spectating       bool                        `json:"spectating,omitempty"`
@@ -108,7 +109,7 @@ func (l *Lobby) remainingLocked() int64 {
 // Match results are available only through the appropriate socket audience.
 func (l *Lobby) publicSnapshotLocked() LobbySnapshot {
 	snapshot := LobbySnapshot{
-		ID: l.id, GameID: l.gameID, Admin: l.admin, Conf: cloneConf(*l.conf), NumPlayers: len(l.players),
+		ID: l.id, GameID: l.gameID, Admin: l.admin, Music: l.music, Conf: cloneConf(*l.conf), NumPlayers: len(l.players),
 		Players: l.playersLocked(), CurrentRound: l.round, Round: l.round, Phase: l.phase,
 		TimeRemaining: l.remainingLocked(), EndedEarly: l.endedEarly,
 		OpenToSpectators: l.canOfferSpectatingLocked() && l.occupiedSpectatorsLocked() < maxSpectators,
@@ -127,7 +128,7 @@ func (l *Lobby) snapshotLocked() LobbySnapshot {
 	power := l.powerupStateLocked()
 	out := LobbySnapshot{
 		PowerupState: &power,
-		ID:           l.id, GameID: l.gameID, Admin: l.admin, Conf: cloneConf(*l.conf), NumPlayers: len(l.players), EndedEarly: l.endedEarly,
+		ID:           l.id, GameID: l.gameID, Admin: l.admin, Music: l.music, Conf: cloneConf(*l.conf), NumPlayers: len(l.players), EndedEarly: l.endedEarly,
 		Players: l.playersLocked(), CurrentRound: l.round, Round: l.round, Phase: l.phase,
 		MatchRoster:     maps.Clone(l.matchRoster),
 		Results:         make(map[int]map[string][]Result, len(l.rawResults)),

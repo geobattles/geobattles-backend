@@ -78,6 +78,34 @@ func PlayerMessageHandler(c *websocket.Client, message []byte) {
 		l.retainSeatLocked(&e, c, true)
 	case "disconnect":
 		l.leaveLocked(&e, c)
+	case "react", "setMusic":
+		if l.starting || l.phase != PhaseWaiting {
+			l.errorLocked(&e, c, req.Cmd, "GAME_IN_PROGRESS")
+			break
+		}
+		lease := l.leases[c.ID]
+		if req.Cmd == "setMusic" {
+			if c.ID != l.admin {
+				l.errorLocked(&e, c, req.Cmd, "NOT_ADMIN")
+			} else if req.Music == nil {
+				l.errorLocked(&e, c, req.Cmd, "INVALID_REQUEST")
+			} else if l.music != *req.Music && time.Since(lease.lastMusicChange) >= 500*time.Millisecond {
+				lease.lastMusicChange = time.Now()
+				l.music = *req.Music
+				l.broadcastLocked(&e, models.ResponseBase{Status: "OK", Type: "UPDATED_LOBBY", Payload: models.ResponsePayload{Lobby: l.snapshotLocked()}})
+			}
+			break
+		}
+		if time.Since(lease.lastReaction) < 1500*time.Millisecond {
+			break
+		}
+		switch req.Reaction {
+		case "wave", "fire", "laugh", "heart", "globe", "clap":
+			lease.lastReaction = time.Now()
+			l.broadcastLocked(&e, models.ResponseBase{Status: "OK", Type: "REACTION", Payload: models.ResponsePayload{User: c.ID, Reaction: req.Reaction}})
+		default:
+			l.errorLocked(&e, c, req.Cmd, "INVALID_REQUEST")
+		}
 	case "setReady":
 		if err := l.setReadyLocked(c.ID, req.Ready); err != nil {
 			l.errorLocked(&e, c, req.Cmd, err.Error())

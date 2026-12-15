@@ -1,6 +1,6 @@
 # Lobby lifecycle and frontend wire contract
 
-The [socket contract](socket-contract.md) specifies readiness, ordering, round time, match identity and journal archives. [Powerups](powerups.md) specifies the separate intermission decision barrier, effect ledger and receipts. HTTP uses raw-JWT authorization and WebSockets negotiate `json`.
+The [socket contract](socket-contract.md) specifies readiness, ordering, round time, match identity and result archives. [Powerups](powerups.md) specifies the separate intermission decision barrier, effect ledger and receipts. HTTP uses raw-JWT authorization and WebSockets negotiate `json`.
 
 ## Exact payload shapes
 
@@ -23,6 +23,7 @@ type LobbySnapshot = {
   ID: string; gameId?: string; admin: string; conf: LobbyConf; numPlayers: number;
   endedEarly?: boolean; spectating?: boolean; spectatorCount?: number; openToSpectators?: boolean;
   playerList: Record<string, Player>;
+  music?: boolean; // host-controlled waiting room playback for members
   currentRound: number; round: number; phase: Phase;
   results: Record<number, Record<string, Result[]>>;
   endResults: Record<number, Record<string, Result>>;
@@ -52,6 +53,7 @@ Server envelopes are `{status, type, seq?, payload?}`. The table lists message-s
 | `ROUND_RESULT` | `{gameId: string, round, phase: 'MID-ROUND'\|'FINISHED', players, fullroundRes, roundRes, totalResults, powerLog, location: Coords, polygon?: GeoJSON}` (`polygon` only existing mode2 path) |
 | `GAME_END` | `{gameId: string, results: Record<number,Record<string,Result[]>>, endResults, revealedAnswers, totalResults, players, round, phase: 'FINISHED', endedEarly?: boolean}` |
 | `UPDATED_LOBBY` | `{lobby: LobbySnapshot}` |
+| `REACTION` | `{user: string, reaction: string}` |
 | `LEFT_LOBBY` | `{lobby: LobbySnapshot, user: string}` |
 | `DUEL_FROM` | `{user,gameId,round: affectedRound,effectId}`, `status: 'WRN'` |
 | `POWERUP_USED` | `{gameId,requestId,effect,powerupState,players}` |
@@ -137,7 +139,9 @@ Location work uses a captured context/config and reserved generation outside loc
 ## Operational limits
 
 - Recovery is single-process and in-memory. Country Battle remains unfinished; historical stored results are not backfilled.
-- The legacy public list retains discovery metadata and its player roster for older clients. Score and guess fields stay empty. The directory uses counts and room metadata. Player socket snapshots include the current or last answer.
+- The legacy public list retains discovery metadata and its player roster for older clients. Score and guess fields stay empty. The directory includes the configured `ccList`, `roundTime` in seconds and up to three connected player avatars (initial and color). Player socket snapshots include the current or last answer.
+
+Before the host starts a waiting room, members may send `{command:"react", reaction:"wave"}`. Allowed values are wave, fire, laugh, heart, globe and clap. The server supplies the sender ID and drops reactions within 1.5 seconds of the previous one on that connection. Reactions are never replayed. Only the host can send `{command:"setMusic", music:true}` or the corresponding false value. The server accepts at most one change per connection every 500 ms and broadcasts the updated lobby snapshot.
 - Bounded means existing per-game player/round/attempt limits and per-peer 64-event queues, not global lobby/rate limits. A slow peer reconnects via snapshot; there is no durable event replay. JSON copying/encoding remains inside the lobby transaction and can become costly near maximum history limits.
 - Persistence is at-most-once attempted per completed in-memory game, not guaranteed durable delivery; DB failure/timeouts are logged safely with no automatic retry. Process exit loses retained state.
 - Compile success is not multiplayer/provider/database/concurrency acceptance; exercise the intended release pair within the approved runtime scope.

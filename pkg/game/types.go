@@ -19,6 +19,7 @@ type Lobby struct {
 	mu              sync.Mutex
 	creator         string
 	admin           string
+	music           bool
 	conf            *LobbyConf
 	players         map[string]*Player
 	spectators      map[string]string         // name; transport and expiry use the shared leases
@@ -70,13 +71,15 @@ const (
 )
 
 type playerLease struct {
-	client      *websocket.Client
-	generation  uint64
-	present     uint64 // successful membership order; preserved through recovery
-	grace       *time.Timer
-	seatTimer   *time.Timer
-	blocksUntil time.Time
-	expires     time.Time
+	lastReaction    time.Time
+	lastMusicChange time.Time
+	client          *websocket.Client
+	generation      uint64
+	present         uint64 // successful membership order; preserved through recovery
+	grace           *time.Timer
+	seatTimer       *time.Timer
+	blocksUntil     time.Time
+	expires         time.Time
 }
 
 type LobbyConf struct {
@@ -132,6 +135,8 @@ type Powerup struct {
 }
 
 type ClientReq struct {
+	Reaction  string          `json:"reaction,omitempty"`
+	Music     *bool           `json:"music,omitempty"`
 	Cmd       string          `json:"command"`
 	Ready     *bool           `json:"ready,omitempty"`
 	Loc       *logic.Coords   `json:"location,omitempty"`
