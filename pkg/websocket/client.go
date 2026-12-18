@@ -11,12 +11,13 @@ import (
 )
 
 const (
-	writeWait      = 5 * time.Second
-	PongWait       = 10 * time.Second
-	pingPeriod     = 3 * time.Second
-	closeWait      = 250 * time.Millisecond
-	maxMessageSize = 16 << 10
-	outboundLimit  = 64
+	writeWait            = 5 * time.Second
+	PongWait             = 10 * time.Second
+	pingPeriod           = 3 * time.Second
+	closeWait            = 250 * time.Millisecond
+	maxMessageSize       = 16 << 10
+	outboundLimit        = 64
+	CloseSessionReplaced = 4001
 )
 
 type commandMsg struct {
@@ -32,21 +33,66 @@ type Client struct {
 	Name  string
 	Lobby interface{}
 
-	hub          *Hub
-	conn         *websocket.Conn
-	send         chan []byte
-	done         chan struct{}
-	closeOnce    sync.Once
-	unavailable  atomic.Bool
-	overloaded   atomic.Bool
-	handler      func(*Client, []byte)
-	disconnected func(*Client)
+	clientID        string
+	hub             *Hub
+	conn            *websocket.Conn
+	send            chan []byte
+	done            chan struct{}
+	closeOnce       sync.Once
+	unavailable     atomic.Bool
+	overloaded      atomic.Bool
+	replaced        atomic.Bool
+	createdAt       time.Time
+	lastAppOffsetNs atomic.Int64
+	handler         func(*Client, []byte)
+	disconnected    func(*Client)
 }
 
 func NewClient(id, name string, hub *Hub, conn *websocket.Conn, lobby interface{}, handler func(*Client, []byte), disconnected func(*Client)) *Client {
 	return &Client{ID: id, Name: name, Lobby: lobby, hub: hub, conn: conn,
 		send: make(chan []byte, outboundLimit), done: make(chan struct{}),
-		handler: handler, disconnected: disconnected}
+		createdAt: time.Now(),
+		handler:   handler, disconnected: disconnected}
+}
+
+func (c *Client) ClientID() string { return c.clientID }
+
+// SetClientID records the validated tab identifier before Join publishes the
+// client to the lobby or starts Read/Write goroutines.
+func (c *Client) SetClientID(cid string) { c.clientID = cid }
+
+func (c *Client) touchAppActivity() {
+	if c.createdAt.IsZero() {
+		return
+	}
+	if elapsed := time.Since(c.createdAt); elapsed > 0 {
+		c.lastAppOffsetNs.Store(int64(elapsed))
+	}
+}
+
+// AppIdle reports how long this connection has been silent at the application
+// level (valid JSON text frames, excluding RFC6455 control pongs).
+func (c *Client) AppIdle() time.Duration {
+	return c.AppIdleAt(time.Now())
+}
+
+func (c *Client) AppIdleAt(now time.Time) time.Duration {
+	if c.createdAt.IsZero() {
+		return 0
+	}
+	elapsed := now.Sub(c.createdAt)
+	last := time.Duration(c.lastAppOffsetNs.Load())
+	if elapsed <= last {
+		return 0
+	}
+	return elapsed - last
+}
+
+// MarkReplaced marks a displaced peer before releasing lobby locks so any
+// concurrent Close path also emits CloseSessionReplaced.
+func (c *Client) MarkReplaced() {
+	c.replaced.Store(true)
+	c.unavailable.Store(true)
 }
 
 func (c *Client) Done() <-chan struct{} { return c.done }
@@ -87,6 +133,10 @@ func (c *Client) Enqueue(message []byte) {
 }
 
 func (c *Client) Close() {
+	if c.replaced.Load() {
+		c.CloseWithCode(CloseSessionReplaced, "SESSION_REPLACED")
+		return
+	}
 	if c.overloaded.Load() {
 		c.CloseWithCode(websocket.CloseTryAgainLater, "Slow connection; reconnect for a snapshot")
 		return
@@ -144,6 +194,9 @@ func (c *Client) Read() {
 		if kind != websocket.TextMessage {
 			c.CloseWithCode(websocket.CloseUnsupportedData, "JSON text commands required")
 			return
+		}
+		if json.Valid(message) {
+			c.touchAppActivity()
 		}
 		var cmd commandMsg
 		if json.Unmarshal(message, &cmd) == nil && cmd.Cmd == "pong" {

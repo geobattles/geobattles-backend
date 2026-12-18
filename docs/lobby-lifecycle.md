@@ -101,7 +101,7 @@ match.
 
 Except the noted `WRN` types, these statuses are `OK`. `REJOIN_ROUND` is unicast to a returning member, enqueued **after** that member's `JOINED_LOBBY` in all four phases, including WAITING (round/timeRemaining 0). For a fresh member, use the complete JOINED snapshot. On successful replay `START_ROUND.round` is 1; never infer round by incrementing a client-local counter. Final successful guess `NEW_RESULT` is enqueued before `ROUND_FINISHED`, `ROUND_RESULT`, `GAME_END`. Timer/leave completion has no extra `NEW_RESULT`.
 
-`REQUEST_ERROR` remains `status:'ERR', payload:{command,code,message}`. Lifecycle error codes: `LOBBY_BUSY` (an upgrade reservation is pending; retry), `START_CANCELLED` (membership changed during selection). Existing `ROUND_STARTING`, provider and validation codes remain. Admission conflicts return HTTP 409 (including connected/pending duplicate identity, full, game-in-progress, expired seat, start-in-progress); missing/closed lobby returns HTTP 400. A duplicate does not take over the live connection. Join checks the absolute 10s reservation deadline and exact reservation/previous seat under lobby.mu, independently of timer scheduling. A reservation that expires during an already-upgraded handshake rolls back and closes that exact new socket.
+`REQUEST_ERROR` remains `status:'ERR', payload:{command,code,message}`. Lifecycle error codes: `LOBBY_BUSY` (an upgrade reservation is pending; retry), `START_CANCELLED` (membership changed during selection). Existing `ROUND_STARTING`, provider and validation codes remain. Admission conflicts return HTTP 409 (including connected/pending duplicate identity, full, game-in-progress, expired seat, start-in-progress); missing/closed lobby returns HTTP 400. A duplicate does not displace a pending admission (`ADMISSION_PENDING`), and replaces a live connection only on matching `cid`, >=20s of application-level inactivity, or explicit `takeover=1` when the post-eviction admission status is `OK` (retaining the seat and closing the displaced socket with `4001` `SESSION_REPLACED`). Join checks the absolute 10s reservation deadline and exact reservation/previous seat under lobby.mu, independently of timer scheduling. A reservation that expires during an already-upgraded handshake rolls back and closes that exact new socket.
 
 ## Recovery/leave rules for the client
 
@@ -157,8 +157,10 @@ own rooms. Responses use private, no-store caching and vary by Authorization.
 
 `GET /lobby/directory/{code}` returns one public row, or HTTP 404 with
 `{"code":"LOBBY_NOT_FOUND"}`. Home verifies its saved code using authenticated
-`GET /lobby/admission?id=…`. A successful new admission has no retained flag.
-The WebSocket handshake makes the final decision.
+`GET /lobby/admission?id=…` (with optional `spectate=1` and `cid=<tabId>`). A
+successful new admission has no retained flag, and `takeover: true` is emitted
+only on `ALREADY_CONNECTED` responses for a replaceable live lease. The
+WebSocket handshake makes the final decision.
 
 The original `GET /lobby` remains available for older clients, the frontend
 socket's legacy admission fallback, the socket smoke suite, and the browser

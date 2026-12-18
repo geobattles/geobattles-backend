@@ -25,3 +25,7 @@ HTTP authorization uses raw JWTs; WebSockets offer `json` and an access token. T
 ## Derive automatic scoring from geography
 
 New lobbies use region-adaptive automatic scoring. Manual scoring requires an explicit policy and retains its existing factor formula. The server normalizes countries and derives the effective scale; clients cannot supply an authoritative scale. Settings changes preserve readiness. See [region scoring](region-scoring.md).
+
+## Replace stale or explicitly taken-over sessions
+
+Browsers answer RFC6455 control pings even when a backgrounded tab's JavaScript is frozen, so transport-level `PongWait` cannot always detect zombie sockets. Session admission tracks application-level JSON frame activity separately and allows controlled replacement of a live lease on matching tab `cid`, >=20s of application-level inactivity, or explicit `takeover=1`. Eviction runs atomically under the lobby mutex only when post-eviction admission is `OK`, reuses the transport-loss seat-retention path, never displaces an in-flight `ADMISSION_PENDING` reservation, and closes the displaced peer after unlocking with `4001` (`SESSION_REPLACED`). See [socket contract](socket-contract.md).

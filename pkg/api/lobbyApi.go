@@ -83,7 +83,7 @@ func ServeLobbyAdmission(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	query := r.URL.Query()
-	JSON(w, http.StatusOK, game.CheckAdmission(query.Get("id"), uid, query.Get("spectate") == "1"))
+	JSON(w, http.StatusOK, game.CheckAdmission(query.Get("id"), uid, query.Get("spectate") == "1", query.Get("cid")))
 }
 
 func ServeLobbySocket(w http.ResponseWriter, r *http.Request) {
@@ -98,7 +98,7 @@ func ServeLobbySocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	admission, err := game.ReserveAdmission(query.Get("id"), uid, displayName, query.Get("spectate") == "1")
+	admission, err := game.ReserveAdmission(query.Get("id"), uid, displayName, query.Get("spectate") == "1", query.Get("cid"), query.Get("takeover") == "1")
 	if err != nil {
 		status := http.StatusConflict
 		if err.Error() == "LOBBY_NOT_FOUND" {
