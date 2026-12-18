@@ -32,10 +32,11 @@ runtime captures. Country Battle is not completed.
   underlying connection; callbacks execute once and outside transport/game
   locks. `1000` is used for explicit exit commands and acknowledgements of
   normal peer close, `1001` for ordinary transport teardown, `1003` for binary
-  commands, `1009` for Gorilla's oversize rejection, and `1013` for a slow peer
-  or an upgrade whose admission expired. Delivery of a close frame is not
-  guaranteed over a lost connection. **Close code alone never means membership
-  was removed.**
+  commands, `1009` for Gorilla's oversize rejection, `1013` for a slow peer
+  or an upgrade whose admission expired, and `4001` (`SESSION_REPLACED`) when a
+  newer connection for the same identity replaces a live session. Delivery of a
+  close frame is not guaranteed over a lost connection. **Close code alone never
+  means membership was removed.**
 
 ## Authoritative round time
 
@@ -192,14 +193,35 @@ lifetime; it does not provide process-restart recovery or durable history.
 ## Ownership, host handoff and recovery
 
 - Identity and capacity are reserved before upgrade for at most 10s. Commit
-  rechecks the exact reservation, deadlines and previous seat. A connected or
-  pending duplicate gets HTTP 409 `ALREADY_CONNECTED` and the old socket keeps
-  its lease. Failed upgrades roll back only their own reservation.
-- Authenticated `GET /lobby/admission?id=<code>` is a no-store advisory check for
-  the calling identity. It returns `{code, retained?, retryAfterMs?}` with no
-  roster, scores, answers or reservation. `ADMISSION_PENDING` distinguishes an
-  upgrade still in flight. `OK`, `ROUND_STARTING`, `ALREADY_CONNECTED`,
-  `REJOIN_EXPIRED`, `GAME_IN_PROGRESS`, `LOBBY_FULL`, and `LOBBY_NOT_FOUND`
+  rechecks the exact reservation, deadlines and previous seat. Failed upgrades
+  roll back only their own reservation.
+- `/lobbySocket` accepts optional `cid=<tabId>` (validated against
+  `^[A-Za-z0-9_-]{8,64}$`; invalid values are silently ignored) and
+  `takeover=1`. While an upgrade reservation is pending (`ADMISSION_PENDING`), a
+  duplicate always gets HTTP 409 `ALREADY_CONNECTED` and never replaces the
+  pending reservation. When a live lease already exists for the same
+  authenticated identity, the server atomically replaces it under the lobby
+  mutex if: (a) the caller sends the same non-empty `cid`, (b) `takeover=1` is
+  set, or (c) the live socket has sent no valid application-level JSON text
+  frame (including JSON `pong`, excluding RFC6455 control pongs) for at least
+  20s. Otherwise the upgrade gets HTTP 409 `ALREADY_CONNECTED` and the existing
+  socket keeps its lease. Replacement happens only if the post-eviction status
+  is `OK` (refusals such as `ROUND_STARTING` fail without evicting the live
+  socket). Eviction reuses the transport-loss path so the seat, join order,
+  readiness, scores, powerups and host/creator rights are preserved, and closes
+  the displaced socket after unlocking with close code `4001`
+  (`SESSION_REPLACED`) and no extra JSON message.
+- Authenticated `GET /lobby/admission?id=<code>[&spectate=1][&cid=<tabId>]` is a
+  no-store advisory check for the calling identity. It returns
+  `{code, retained?, spectating?, takeover?, retryAfterMs?}` with no roster,
+  device, score, answer or reservation data. `ADMISSION_PENDING` distinguishes
+  an upgrade still in flight (and never sets `takeover`). When a live lease
+  would be auto-replaced by a matching `cid` or >=20s of application inactivity,
+  the advisory result reports the post-eviction outcome (`OK`, `ROUND_STARTING`,
+  etc.) instead of `ALREADY_CONNECTED`. `takeover: true` is set only on
+  `ALREADY_CONNECTED` responses for a live lease that require explicit
+  `takeover=1`. `OK`, `ROUND_STARTING`, `ALREADY_CONNECTED`, `REJOIN_EXPIRED`,
+  `GAME_IN_PROGRESS`, `LOBBY_FULL`, `SPECTATORS_FULL`, and `LOBBY_NOT_FOUND`
   cover the other outcomes. Only the upgrade can admit a player.
 - The authenticated creator ID belongs to the lobby. The longest-present live
   member fills a vacant host slot, and the creator reclaims `admin` on any

@@ -10,9 +10,10 @@ import (
 )
 
 const (
-	reconnectGrace = 30 * time.Second
-	returnWindow   = 90 * time.Second
-	admissionWait  = 10 * time.Second
+	reconnectGrace   = 30 * time.Second
+	returnWindow     = 90 * time.Second
+	admissionWait    = 10 * time.Second
+	staleAppActivity = 20 * time.Second
 )
 
 // Admission is an exact single-use upgrade reservation. Identity/capacity are
@@ -21,6 +22,7 @@ type Admission struct {
 	lobby      *Lobby
 	id         string
 	name       string
+	clientID   string
 	generation uint64
 	previous   *playerLease
 	spectating bool
@@ -33,17 +35,33 @@ type AdmissionStatus struct {
 	Code         string `json:"code"`
 	Retained     bool   `json:"retained,omitempty"`
 	Spectating   bool   `json:"spectating,omitempty"`
+	Takeover     bool   `json:"takeover,omitempty"`
 	RetryAfterMs int64  `json:"retryAfterMs,omitempty"`
 }
 
-func CheckAdmission(lobbyID, id string, allowSpectating bool) AdmissionStatus {
+func normalizeClientID(raw string) string {
+	if len(raw) < 8 || len(raw) > 64 {
+		return ""
+	}
+	for i := 0; i < len(raw); i++ {
+		b := raw[i]
+		if (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_' || b == '-' {
+			continue
+		}
+		return ""
+	}
+	return raw
+}
+
+func CheckAdmission(lobbyID, id string, allowSpectating bool, cid string) AdmissionStatus {
+	cid = normalizeClientID(cid)
 	l := lookupLobby(lobbyID)
 	if l == nil {
 		return AdmissionStatus{Code: "LOBBY_NOT_FOUND"}
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.admissionStatusLocked(id, time.Now(), allowSpectating)
+	return l.admissionStatusForClientLocked(id, time.Now(), allowSpectating, cid)
 }
 
 func (l *Lobby) idleExpiredLocked(now time.Time) bool {
@@ -74,7 +92,34 @@ func (l *Lobby) newPlayerStatusLocked(occupied int) string {
 	return "OK"
 }
 
+func canAutoReplace(live *websocket.Client, cid string, now time.Time) bool {
+	if live == nil {
+		return false
+	}
+	if cid != "" && live.ClientID() == cid {
+		return true
+	}
+	return live.AppIdleAt(now) >= staleAppActivity
+}
+
+func (l *Lobby) retainedStatusLocked(id string, allowSpectating bool) AdmissionStatus {
+	if l.isSpectatorLocked(id) {
+		if !allowSpectating {
+			return AdmissionStatus{Code: "GAME_IN_PROGRESS"}
+		}
+		return AdmissionStatus{Code: "OK", Retained: true, Spectating: true}
+	}
+	if l.starting {
+		return AdmissionStatus{Code: "ROUND_STARTING", Retained: true}
+	}
+	return AdmissionStatus{Code: "OK", Retained: true}
+}
+
 func (l *Lobby) admissionStatusLocked(id string, now time.Time, allowSpectating bool) AdmissionStatus {
+	return l.admissionStatusForClientLocked(id, now, allowSpectating, "")
+}
+
+func (l *Lobby) admissionStatusForClientLocked(id string, now time.Time, allowSpectating bool, cid string) AdmissionStatus {
 	if l.closed || l.idleExpiredLocked(now) {
 		return AdmissionStatus{Code: "LOBBY_NOT_FOUND"}
 	}
@@ -84,51 +129,72 @@ func (l *Lobby) admissionStatusLocked(id string, now time.Time, allowSpectating 
 		return AdmissionStatus{Code: "ADMISSION_PENDING", Retained: retained, RetryAfterMs: max(0, pending.deadline.Sub(now).Milliseconds())}
 	}
 	if retained && (l.liveLeaseLocked(id) || (l.players[id] != nil && l.players[id].Connected)) {
+		if live := l.liveClientLocked(id); live != nil {
+			if canAutoReplace(live, cid, now) {
+				return l.retainedStatusLocked(id, allowSpectating)
+			}
+			return AdmissionStatus{Code: "ALREADY_CONNECTED", Retained: true, Takeover: true}
+		}
 		return AdmissionStatus{Code: "ALREADY_CONNECTED", Retained: true}
 	}
 	if previous != nil && !retained {
 		return AdmissionStatus{Code: "REJOIN_EXPIRED"}
 	}
-	if retained && l.isSpectatorLocked(id) {
-		if !allowSpectating {
-			return AdmissionStatus{Code: "GAME_IN_PROGRESS"}
-		}
-		return AdmissionStatus{Code: "OK", Retained: true, Spectating: true}
+	if retained {
+		return l.retainedStatusLocked(id, allowSpectating)
 	}
-	if !retained && allowSpectating && l.canOfferSpectatingLocked() {
+	if allowSpectating && l.canOfferSpectatingLocked() {
 		if l.occupiedSpectatorsLocked() >= maxSpectators {
 			return AdmissionStatus{Code: "SPECTATORS_FULL"}
 		}
 		return AdmissionStatus{Code: "OK", Spectating: true}
 	}
 	if l.starting {
-		return AdmissionStatus{Code: "ROUND_STARTING", Retained: retained}
-	}
-	if retained {
-		return AdmissionStatus{Code: "OK", Retained: true}
+		return AdmissionStatus{Code: "ROUND_STARTING"}
 	}
 	return AdmissionStatus{Code: l.newPlayerStatusLocked(l.occupiedSeatsLocked())}
 }
 
-func ReserveAdmission(lobbyID, id, name string, allowSpectating bool) (*Admission, error) {
+func ReserveAdmission(lobbyID, id, name string, allowSpectating bool, cid string, takeover bool) (*Admission, error) {
+	cid = normalizeClientID(cid)
 	l := lookupLobby(lobbyID)
 	if l == nil {
 		return nil, errors.New("LOBBY_NOT_FOUND")
 	}
+	var e lobbyEffects
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	now := time.Now()
-	status := l.admissionStatusLocked(id, now, allowSpectating)
+	status := l.admissionStatusForClientLocked(id, now, allowSpectating, cid)
+	if status.Code == "ALREADY_CONNECTED" && takeover && status.Takeover {
+		status = l.retainedStatusLocked(id, allowSpectating)
+	}
 	if status.Code != "OK" {
+		l.mu.Unlock()
 		if status.Code == "ADMISSION_PENDING" {
 			return nil, errors.New("ALREADY_CONNECTED") // preserve the upgrade contract
 		}
 		return nil, errors.New(status.Code)
 	}
+	if old := l.liveClientLocked(id); old != nil {
+		if l.isSpectatorLocked(id) {
+			l.leaveSpectatorLocked(&e, old, false)
+		} else {
+			l.retainSeatLocked(&e, old, false)
+		}
+		old.MarkReplaced()
+		e.closeWith(old, websocket.CloseSessionReplaced, "SESSION_REPLACED")
+		if l.closed {
+			l.mu.Unlock()
+			l.applyEffects(e)
+			return nil, errors.New("LOBBY_NOT_FOUND")
+		}
+	}
 	l.nextLease++
-	a := &Admission{lobby: l, id: id, name: name, generation: l.nextLease, previous: l.leases[id], spectating: status.Spectating, deadline: now.Add(admissionWait)}
+	a := &Admission{lobby: l, id: id, name: name, clientID: cid, generation: l.nextLease, previous: l.leases[id], spectating: status.Spectating, deadline: now.Add(admissionWait)}
 	l.reservations[id] = a
 	a.timer = time.AfterFunc(time.Until(a.deadline), a.Cancel)
+	l.mu.Unlock()
+	l.applyEffects(e)
 	return a, nil
 }
 
@@ -152,6 +218,7 @@ func (a *Admission) Cancel() {
 func (a *Admission) Join(conn *ws.Conn) {
 	l := a.lobby
 	c := websocket.NewClient(a.id, a.name, l.hub, conn, l, PlayerMessageHandler, l.clientLost)
+	c.SetClientID(a.clientID)
 	var e lobbyEffects
 	l.mu.Lock()
 	now := time.Now()
@@ -276,9 +343,16 @@ func (l *Lobby) selectAdminLocked() {
 	}
 }
 
-func (l *Lobby) liveLeaseLocked(id string) bool {
+func (l *Lobby) liveClientLocked(id string) *websocket.Client {
 	lease := l.leases[id]
-	return lease != nil && lease.client != nil && !lease.client.Closed()
+	if lease == nil || lease.client == nil || lease.client.Closed() {
+		return nil
+	}
+	return lease.client
+}
+
+func (l *Lobby) liveLeaseLocked(id string) bool {
+	return l.liveClientLocked(id) != nil
 }
 
 func (lease *playerLease) stopTimers() {
